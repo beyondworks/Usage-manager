@@ -243,6 +243,7 @@ struct RootView: View {
                     .contentTransition(.numericText())
                     .animation(.ui, value: left)
             }
+            .help(partsHelp(q))
             // An hour-old number is still shown, but dimmed: it is the age that matters
             // once a provider stops answering, not the number.
             .opacity(Date().timeIntervalSince(q.updatedAt) >= 3600 ? 0.5 : 1)
@@ -253,12 +254,37 @@ struct RootView: View {
     /// and staleness.
     private func limitNote(_ q: ProviderQuota) -> String {
         var parts: [String] = []
-        if let five = q.fiveHourPercent { parts.append("5시간 \(Int((100 - five).rounded()))%") }
-        let reset = TimeUtil.resetText(q.resetsAt)
+        if q.parts.count > 1 {
+            // Several model groups under one plan: name each group's weekly headroom
+            // instead of the 5-hour window, so the headline number is never ambiguous.
+            parts += q.parts.compactMap { p in p.weeklyLeft.map { "\(p.name) \(Int($0.rounded()))%" } }
+        } else if let five = q.fiveHourPercent { parts.append("5시간 \(Int((100 - five).rounded()))%") }
+        // Multi-group rows leave the reset to the hover text: three figures and a reset
+        // do not fit one line, and a cut-off line reads worse than a shorter one.
+        let reset = q.parts.count > 1 ? "" : TimeUtil.resetText(q.resetsAt)
         if !reset.isEmpty { parts.append("리셋 \(reset)") }
         parts.append(TimeUtil.ageText(q.updatedAt))
         return parts.joined(separator: " · ")
     }
+
+    /// Hover text for a multi-group row: every window with its reset in local time.
+    private func partsHelp(_ q: ProviderQuota) -> String {
+        guard q.parts.count > 1 else { return "" }
+        return q.parts.map { p in
+            func line(_ label: String, _ left: Double?, _ reset: Date?) -> String? {
+                guard let left else { return nil }
+                let r = reset.map { Self.resetClock.string(from: $0) + " 리셋" } ?? "아직 안 씀"
+                return "  \(label) \(Int(left.rounded()))% 남음 · \(r)"
+            }
+            return ([p.name] + [line("주간", p.weeklyLeft, p.weeklyReset),
+                                line("5시간", p.fiveHourLeft, p.fiveHourReset)].compactMap { $0 })
+                .joined(separator: "\n")
+        }.joined(separator: "\n")
+    }
+
+    private static let resetClock: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "ko_KR"); f.dateFormat = "M/d(E) HH:mm"; return f
+    }()
 
     // MARK: Active sessions
 

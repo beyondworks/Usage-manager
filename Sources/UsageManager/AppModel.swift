@@ -134,9 +134,10 @@ final class AppModel: ObservableObject {
         Task.detached(priority: .utility) {
             async let proxy = OpenCodex.fetchQuotas()      // openai, kimi, …
             async let claude = ClaudeUsage.fetch()         // anthropic, from the live session
-            let live = await proxy + [await claude].compactMap { $0 }
+            async let agy = Antigravity.fetch(force: force) // antigravity, from its CLI (own 10-min throttle)
+            let live = await proxy + [await claude, await agy].compactMap { $0 }
             let note = "quota fetch — " + (live.isEmpty ? "none" : live.map { "\($0.provider) \(Int($0.weeklyPercent ?? -1))%" }.joined(separator: " "))
-                + " · claude: " + ClaudeUsage.lastDiagnosis
+                + " · claude: " + ClaudeUsage.lastDiagnosis + " · antigravity: " + Antigravity.lastDiagnosis
             await MainActor.run {
                 for q in live { self.liveQuotas[q.provider] = q }   // keep the last good value per provider
                 self.rebuildQuotas()
