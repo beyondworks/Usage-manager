@@ -287,7 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 win.setFrameOrigin(NSPoint(x: win.frame.minX, y: max(f.minY, min(win.frame.minY, f.maxY - win.frame.height))))
             }
             host.frame = NSRect(origin: .zero, size: size)
-            guard size.height != last, tries > 0 else {
+            guard size.height != last || model.antigravityFetching, tries > 0 else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     let p = Process()
                     p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -299,6 +299,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { settle(size.height, tries - 1) }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { settle(-1, 15) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { settle(-1, 60) }
     }
 }

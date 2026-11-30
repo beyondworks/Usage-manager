@@ -27,7 +27,10 @@ public enum Antigravity {
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var lastRun = Date.distantPast
-    nonisolated(unsafe) public private(set) static var lastDiagnosis = "아직 조회 안 함"
+    nonisolated(unsafe) private static var inFlight = false
+    nonisolated(unsafe) private static var diagnosis = "아직 조회 안 함"
+    public static var lastDiagnosis: String { lock.withLock { diagnosis } }
+    private static func note(_ s: String) { lock.withLock { diagnosis = s } }
 
     /// The CLI, if installed. Antigravity's installer puts it in ~/.local/bin.
     public static func binary(home: String = Paths.home) -> String? {
@@ -38,20 +41,23 @@ public enum Antigravity {
     /// nil when the CLI is missing, signed out, slow, or prints something unexpected;
     /// the caller then keeps showing the last good reading.
     public static func fetch(force: Bool = false) async -> ProviderQuota? {
-        guard !Paths.offline, let bin = binary() else { lastDiagnosis = "agy 없음"; return nil }
+        guard !Paths.offline, let bin = binary() else { note("agy 없음"); return nil }
+        // One CLI at a time: a forced lookup while one is still running just waits for
+        // the next round instead of starting a second agy.
         let due: Bool = lock.withLock {
-            guard force || Date().timeIntervalSince(lastRun) >= minInterval else { return false }
-            lastRun = Date(); return true
+            guard !inFlight, force || Date().timeIntervalSince(lastRun) >= minInterval else { return false }
+            lastRun = Date(); inFlight = true; return true
         }
         guard due else { return nil }
+        defer { lock.withLock { inFlight = false } }
         guard let out = await run(bin, ["-p", "/usage", "--print-timeout", "30s"], timeout: 40) else {
-            lastDiagnosis = "agy 응답 없음"; return nil
+            note("agy 응답 없음"); return nil
         }
         let groups = parse(out)
         guard let q = quota(groups, at: Date()) else {
-            lastDiagnosis = "읽을 줄 없음: " + String(out.prefix(80)); return nil
+            note("읽을 줄 없음: " + String(out.prefix(80))); return nil
         }
-        lastDiagnosis = "ok"
+        note("ok")
         return q
     }
 
@@ -111,9 +117,19 @@ public enum Antigravity {
                 p.standardError = FileHandle.nullDevice
                 p.standardInput = FileHandle.nullDevice
                 do { try p.run() } catch { cont.resume(returning: nil); return }
-                let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+                // Past the limit: ask it to stop, then force it, then close our end of the
+                // pipe so the read below returns even if a child still holds the other end.
+                let pid = p.processIdentifier
+                let killer = DispatchWorkItem {
+                    guard p.isRunning else { return }
+                    p.terminate()
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+                        if p.isRunning { kill(pid, SIGKILL) }
+                        try? pipe.fileHandleForReading.close()
+                    }
+                }
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
                 p.waitUntilExit()
                 killer.cancel()
                 guard p.terminationReason == .exit, p.terminationStatus == 0 else { cont.resume(returning: nil); return }
