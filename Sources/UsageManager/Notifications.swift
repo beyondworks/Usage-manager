@@ -22,6 +22,9 @@ final class Notifier {
         // The self-check drives a fake over-threshold session; it should not put a real
         // banner on the user's screen, so offline runs stop at the log line above.
         guard !Paths.offline else { return }
+        // A screenshot run (`--snap`) renders the view, it is not the running app: real
+        // sessions over the limit would otherwise get a second banner from it.
+        guard !CommandLine.arguments.contains("--snap") else { return }
         guard useUN else { return osascript(title: title, body: body) }
         let content = UNMutableNotificationContent()
         content.title = title

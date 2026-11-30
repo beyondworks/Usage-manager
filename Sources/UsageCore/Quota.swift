@@ -7,25 +7,44 @@ public struct ProviderQuota: Sendable, Equatable, Identifiable {
     public let fiveHourPercent: Double?
     public let resetsAt: Date?           // weekly reset
     public let updatedAt: Date
+    /// Separate model groups under one subscription (Antigravity: Gemini / Claude·GPT).
+    /// Empty for providers with a single pool.
+    public let parts: [QuotaPart]
 
     public var id: String { provider }
 
     public init(provider: String, weeklyPercent: Double?, fiveHourPercent: Double?,
-                resetsAt: Date?, updatedAt: Date) {
+                resetsAt: Date?, updatedAt: Date, parts: [QuotaPart] = []) {
         self.provider = provider; self.weeklyPercent = weeklyPercent
         self.fiveHourPercent = fiveHourPercent; self.resetsAt = resetsAt; self.updatedAt = updatedAt
+        self.parts = parts
+    }
+}
+
+/// One model group's windows, as percentages *remaining*.
+public struct QuotaPart: Sendable, Equatable {
+    public let name: String
+    public let weeklyLeft: Double?
+    public let weeklyReset: Date?
+    public let fiveHourLeft: Double?
+    public let fiveHourReset: Date?
+
+    public init(name: String, weeklyLeft: Double?, weeklyReset: Date?, fiveHourLeft: Double?, fiveHourReset: Date?) {
+        self.name = name; self.weeklyLeft = weeklyLeft; self.weeklyReset = weeklyReset
+        self.fiveHourLeft = fiveHourLeft; self.fiveHourReset = fiveHourReset
     }
 }
 
 /// Display metadata for a provider id — name and sort order. The logo lives in the
 /// UI layer (BrandLogos); this stays UI-free so it can live in the core module.
 public enum ProviderMeta {
-    private static let order = ["anthropic", "openai", "kimi"]
+    private static let order = ["anthropic", "openai", "antigravity", "kimi"]
     public static func name(_ id: String) -> String {
         switch id {
         case "anthropic": return "Claude"
         case "openai":    return "Codex"
         case "kimi":      return "Kimi"
+        case "antigravity": return "Antigravity"
         default:          return id.prefix(1).uppercased() + id.dropFirst()
         }
     }

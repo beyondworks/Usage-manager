@@ -12,6 +12,8 @@ final class AppModel: ObservableObject {
     /// Set once the first live lookup has answered, so an empty row can stop saying it
     /// is still reading when every source has in fact come back with nothing.
     @Published var quotasFetched = false
+    /// True while the Antigravity CLI lookup is running (a screenshot waits for it).
+    var antigravityFetching = false
     @Published var sessions: [SessionCtx] = []
 
     private var fileLimits: [ToolKind: Limit] = [:]   // statusLine/rollout fallback
@@ -142,6 +144,18 @@ final class AppModel: ObservableObject {
                 self.rebuildQuotas()
                 self.quotasFetched = true
                 Self.log(note)
+            }
+        }
+        // Antigravity runs on its own: its CLI takes seconds, and a slow or stuck one
+        // must never hold back the Claude and Codex rows. It has its own 10-min throttle.
+        antigravityFetching = true
+        Task.detached(priority: .utility) {
+            defer { Task { @MainActor in self.antigravityFetching = false } }
+            let q = await Antigravity.fetch(force: force)
+            let diag = Antigravity.lastDiagnosis
+            await MainActor.run {
+                if let q { self.liveQuotas[q.provider] = q; self.rebuildQuotas() }
+                if diag != "ok" || q != nil { Self.log("antigravity: " + diag) }
             }
         }
     }

@@ -84,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             live = await OpenCodex.fetchQuotas()
             if let c = await ClaudeUsage.fetch() { live.append(c) }
+            if let a = await Antigravity.fetch(force: true) { live.append(a) }
             sema.signal()
         }
         sema.wait()
@@ -96,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for q in live where q.provider != "anthropic" { byId[q.provider] = q }
         if let q = ClaudeUsage.lastKnown() { byId["anthropic"] = q }   // as the app merges it
         print("claude fetch:", ClaudeUsage.lastDiagnosis)
+        print("antigravity fetch:", Antigravity.lastDiagnosis)
         for q in ProviderMeta.sorted(Array(byId.values)) {
             print("quota \(ProviderMeta.name(q.provider)) [\(q.provider)]: weekly=\(q.weeklyPercent.map{String(Int($0))} ?? "-")% 5h=\(q.fiveHourPercent.map{String(Int($0))} ?? "-")% resets=\(q.resetsAt.map{"\($0)"} ?? "-") age=\(TimeUtil.ageText(q.updatedAt))")
         }
@@ -252,6 +254,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.refreshQuotas(force: true)   // snapshots show the same numbers the app does
         }
         let host = NSHostingView(rootView: RootView(model: model))
+        // The capture is the popover's content only; a menu-bar inset applied to this
+        // stand-in window would push the content down and clip the bottom row.
+        host.safeAreaRegions = []
         let fx = NSVisualEffectView()
         fx.material = .popover
         fx.state = .active
@@ -263,19 +268,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // window on a 1x external screen and halve the screenshot's resolution.
         let screen = NSScreen.screens.first { $0.backingScaleFactor >= 2 } ?? NSScreen.main
         if let f = screen?.frame { win.setFrameOrigin(NSPoint(x: f.midX - 180, y: f.midY - 300)) }
+        // Behind the desktop picture, so a check run on someone's working Mac does not
+        // flash a window over what they are doing; screencapture -l still reads its
+        // pixels (a window moved off-screen is not drawn at all, so that does not work).
+        if ProcessInfo.processInfo.environment["USAGE_MANAGER_SNAP_HIDDEN"] == "1" {
+            win.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        }
         win.orderFrontRegardless()
         snapWindow = win
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+        // Rows keep arriving for a moment (live quotas, session scan), so size the window
+        // to the view only once its height has held still for one check, then capture.
+        func settle(_ last: CGFloat, _ tries: Int) {
             let size = host.fittingSize
             win.setContentSize(size)
-            host.frame = NSRect(origin: .zero, size: size)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-                p.arguments = ["-x", "-o", "-l", String(win.windowNumber), path]
-                try? p.run(); p.waitUntilExit()
-                exit(p.terminationStatus)
+            // setContentSize keeps the top-left corner, so a tall view can grow past the
+            // bottom of the screen and be clipped; pin it fully on screen.
+            if let f = win.screen?.visibleFrame {
+                win.setFrameOrigin(NSPoint(x: win.frame.minX, y: max(f.minY, min(win.frame.minY, f.maxY - win.frame.height))))
             }
+            host.frame = NSRect(origin: .zero, size: size)
+            guard size.height != last || model.antigravityFetching, tries > 0 else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    let p = Process()
+                    p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    p.arguments = ["-x", "-o", "-l", String(win.windowNumber), path]
+                    try? p.run(); p.waitUntilExit()
+                    exit(p.terminationStatus)
+                }
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { settle(size.height, tries - 1) }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { settle(-1, 60) }
     }
 }
