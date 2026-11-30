@@ -120,9 +120,10 @@ public enum Antigravity {
                 // Past the limit: ask it to stop, then force it, then close our end of the
                 // pipe so the read below returns even if a child still holds the other end.
                 let pid = p.processIdentifier
+                // The pipe is closed even when agy itself has already exited: a child it
+                // left behind can still hold the write end and keep the read open.
                 let killer = DispatchWorkItem {
-                    guard p.isRunning else { return }
-                    p.terminate()
+                    if p.isRunning { p.terminate() }
                     DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
                         if p.isRunning { kill(pid, SIGKILL) }
                         try? pipe.fileHandleForReading.close()
